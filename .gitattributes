@@ -1,0 +1,26 @@
+# Line-ending policy — the repo stores LF and this project deploys to
+# Linux/Docker, so we normalize ALL text files to LF in both history and the
+# working tree. This kills the CRLF-vs-LF diff noise on Windows checkouts:
+# `text=auto` lets git auto-detect text vs binary, and `eol=lf` forces LF on
+# checkout (not just in the index), so working-tree files match what's committed.
+* text=auto eol=lf
+
+# Scripts that BREAK if checked out with CRLF on Linux — pin them explicitly.
+*.sh   text eol=lf
+*.py   text eol=lf
+*.mako text eol=lf
+
+# Binary assets — never apply EOL conversion (would corrupt the bytes).
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.webp  binary
+*.woff  binary
+*.woff2 binary
+*.ttf   binary
+*.otf   binary
+*.zip   binary
+*.xlsx  binary
+*.pdf   binary

@@ -1,0 +1,15 @@
+# Saha tableti listesi: her satıra bir cihaz adı. # sonrası yorumdur.
+# Bu dosyayı <repo>/data/tablet_fleet.txt olarak kopyalayıp kendi listenizle doldurun.
+# Adları ASCII tutun: 'İstanbul' kullanıcı adında 'i_stanbul' olur.
+
+# B = bölge
+B-SiteA-01
+B-SiteA-02
+B-SiteB-01
+
+# F = fabrika
+F-Warehouse-01
+F-Shipping-01
+
+# M = mağaza
+M-Store-01

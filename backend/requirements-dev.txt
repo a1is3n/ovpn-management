@@ -1,0 +1,8 @@
+# Test/dev dependencies (not installed in the production image).
+# Run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+# Then from the repo root: pytest
+-r requirements.txt
+pytest==9.0.3
+# starlette's TestClient runs on httpx (the StarletteDeprecationWarning about
+# "httpx2" is a future migration note — the client works on httpx today).
+httpx==0.28.1

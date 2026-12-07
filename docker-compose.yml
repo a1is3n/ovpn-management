@@ -1,0 +1,73 @@
+services:
+  ovpn-admin:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Build on the host network namespace. The Docker daemon runs with
+      # {"iptables": false} (see README/CLAUDE.md — keeps Docker from clobbering
+      # the nftables firewall), so the default isolated build bridge has NO
+      # outbound NAT and pip/npm fail with "Temporary failure in name resolution".
+      # The container runs network_mode: host anyway, so building on the host net
+      # is consistent and needs no firewall changes.
+      network: host
+    container_name: ovpn-admin-portal
+    restart: unless-stopped
+    network_mode: host          # shares host network namespace — nft affects host directly
+    cap_add:
+      - NET_ADMIN
+      # No SYS_MODULE: the kernel autoloads nft modules on request without it
+      # (verified), and the panel never loads modules itself.
+    volumes:
+      # Only what the panel needs from /etc/openvpn — never the whole directory:
+      # it holds the CA private key (easy-rsa/pki/private/ca.key), server.key,
+      # and server.conf / verify-auth.py, which OpenVPN runs as root. A panel
+      # compromise must not turn into forged certificates or root on the host.
+      - /etc/openvpn/ccd:/etc/openvpn/ccd                 # per-device CCD files (rw)
+      # push-routes.conf is replaced atomically (tmp + rename), which a
+      # single-file bind mount cannot do — so it lives in its own directory.
+      - /etc/openvpn/panel:/etc/openvpn/panel             # push-routes.conf (rw)
+      # Embedded in every .ovpn. Single-file binds pin the inode: after renewing
+      # the CA or ta.key on the host, restart this container.
+      - /etc/openvpn/ca.crt:/etc/openvpn/ca.crt:ro
+      - /etc/openvpn/ta.key:/etc/openvpn/ta.key:ro
+      # Bind mount (not a named volume): verify-auth.py runs on the host and must
+      # read the same SQLite DB the panel writes. Host path: <repo>/data.
+      - ./data:/app/backend/data
+    env_file:
+      - .env
+    # curl isn't installed in the image; use Python (always present) to probe
+    # the local uvicorn. network_mode: host → 127.0.0.1:8001 is the app.
+    # /api/health returns 503 when the nftables firewall is degraded (a restore
+    # failed) → container shows "unhealthy" without a restart loop (restart only
+    # triggers on exit, not on unhealthy), making the problem visible.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8001/api/health', timeout=5).status==200 else 1)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 40s
+
+  cloudflared:
+    # Pinned like requirements.txt: `latest` would pull whatever is current on
+    # the next `up`. Bump deliberately.
+    image: cloudflare/cloudflared:2026.10.7
+    container_name: ovpn-cloudflared
+    restart: unless-stopped
+    profiles:
+      - tunnel
+    network_mode: host
+    # Token via TUNNEL_TOKEN env, not --token: argv is readable by every local
+    # user through `ps`. (Not env_file: that would hand cloudflared the panel's
+    # JWT secret and admin password too.)
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    # --metrics on loopback: the default binds every interface on a port
+    # reachable from the LAN and VPN clients, and it serves /debug/pprof.
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --url http://127.0.0.1:8001
+    # service_started, not service_healthy: /api/health is 503 whenever the host
+    # is degraded (firewall lockdown, OpenVPN down). Gating on it kept the
+    # tunnel — the only remote way into the panel and its Repair button — from
+    # starting exactly when it was needed.
+    depends_on:
+      ovpn-admin:
+        condition: service_started

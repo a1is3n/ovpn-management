@@ -1,0 +1,15 @@
+# Keep the build context to what the image actually uses. Without this every
+# build shipped the live DB + backups (data/), .env and .git to the daemon, and
+# `COPY frontend/ ./` overwrote the image's freshly installed node_modules with
+# whatever the host (or a throwaway test container) left in frontend/node_modules.
+.git
+data
+.env
+frontend/node_modules
+frontend/dist
+**/__pycache__
+**/*.pyc
+.pytest_cache
+# Built by the frontend stage; host copies from local test builds would be stale.
+backend/static/assets
+backend/static/index.html

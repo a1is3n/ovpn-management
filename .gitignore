@@ -1,0 +1,32 @@
+# Node
+node_modules/
+dist/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# Database
+backend/data/*.db
+backend/data/*.db-journal
+# Runtime SQLite (docker-compose bind mount: ./data:/app/backend/data)
+/data/
+
+# Frontend build output (Docker multi-stage generates fresh)
+backend/static/assets/
+backend/static/index.html
+backend/static/icons/*.png
+
+# Local environment (copy .env.example → .env and fill in)
+.gitlab.local.env
+
+# Gerçek ayarlar ve sırlar: .env.example'ı kopyalayıp doldurun
+.env
+.env.bak-*
+
+# Local dev overrides
+.dockerignore.local
