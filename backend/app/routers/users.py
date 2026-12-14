@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_
 from backend.app.database import get_db
 from backend.app.auth import get_current_admin, get_password_hash
-from backend.app.config import settings
 from backend.app.models import AdminUser, VpnUser, VpnDevice, Group, SystemLog, VpnDailyUsage
 from backend.app.schemas import VpnUserCreate, VpnUserUpdate, VpnUserOut, VpnDeviceCreate, VpnDeviceOut, PaginatedUsersOut, validate_device_name
 from backend.app.services import openvpn_manager, mail_service, device_lifecycle, client_config

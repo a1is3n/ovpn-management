@@ -66,7 +66,7 @@ def test_overlapping_sessions_do_not_flood_logs_or_recount_traffic(app_client, a
 
     def events():
         return [
-            (l.event_type, l.details) for l in
+            (row.event_type, row.details) for row in
             db.query(SystemLog).filter(SystemLog.device_name == "DupSess",
                                        SystemLog.event_type.in_(["VPN_CONNECT", "VPN_DISCONNECT"]))
             .order_by(SystemLog.id).all()

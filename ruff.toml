@@ -1,0 +1,10 @@
+# Python lint (CI'da `ruff check backend`). Varsayılan kural seti (pyflakes + pycodestyle hata sınıfları).
+target-version = "py311"
+extend-exclude = ["frontend"]
+
+[lint]
+ignore = [
+  "E711",  # SQLAlchemy filtrelerinde `kolon == None` bilinçli (IS NULL üretir)
+  "E712",  # SQLAlchemy filtrelerinde `kolon == True` bilinçli
+  "E731",  # testlerde kısa lambda atamaları okunur kalıyor
+]

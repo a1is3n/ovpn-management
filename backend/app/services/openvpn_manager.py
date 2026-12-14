@@ -15,7 +15,7 @@ import datetime
 import ipaddress
 import threading
 import time
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload
 
 from backend.app.config import settings
 from backend.app.models import VpnDevice, VpnUser, SystemSetting

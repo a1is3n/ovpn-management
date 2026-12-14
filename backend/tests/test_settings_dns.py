@@ -203,7 +203,7 @@ def test_endpoint_configured_flag_and_ovpn_warning(db):
     carries a visible warning, and endpoint_configured() reports False; setting a
     real endpoint clears both."""
     from backend.app.models import SystemSetting, VpnDevice, VpnUser
-    from backend.app.services import openvpn_manager, client_config
+    from backend.app.services import client_config
 
     _seed_server_crypto(db)
     row = db.query(SystemSetting).filter(SystemSetting.key == "openvpn_endpoint").first()
@@ -251,7 +251,7 @@ def test_sighup_empty_reply_is_not_degraded(monkeypatch):
     reply to `signal SIGHUP` is expected — signal_sighup must treat it as success
     and NOT mark management degraded. Only an explicit ERROR: line is a failure."""
     from backend.app.config import settings as cfg
-    from backend.app.services import openvpn_manager, client_config
+    from backend.app.services import openvpn_manager
 
     monkeypatch.setattr(cfg, "ENV_MODE", "PRODUCTION")
     openvpn_manager.clear_management_degraded()

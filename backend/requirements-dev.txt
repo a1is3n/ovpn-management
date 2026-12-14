@@ -6,3 +6,5 @@ pytest==9.0.3
 # starlette's TestClient runs on httpx (the StarletteDeprecationWarning about
 # "httpx2" is a future migration note — the client works on httpx today).
 httpx==0.28.1
+# Lint (CI `backend` işi, `make lint`); ayarı repo kökündeki ruff.toml.
+ruff==0.14.0

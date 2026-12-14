@@ -15,7 +15,7 @@ import pytest
 from jose import jwt
 
 from backend.app.config import settings
-from backend.app.models import AclRule, SystemLog, VpnUser
+from backend.app.models import AclRule, SystemLog
 
 
 # ── 1. passcode reset via confirm link ───────────────────────────────────────

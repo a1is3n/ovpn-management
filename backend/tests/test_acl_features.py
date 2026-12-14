@@ -456,7 +456,7 @@ def test_rollback_create_removes_rule(app_client, admin_headers, db):
     created = app_client.post("/api/groups/rules", headers=admin_headers, json={
         "group_id": g["id"], "target_network": "10.103.0.0/24", "action": "ALLOW",
     })
-    rid = created.json()["id"]
+    assert created.status_code == 201, created.text
 
     log = _last_log(db, "ACL_RULE_CREATE")
     r = app_client.post("/api/groups/rules/restore", headers=admin_headers, json={"log_id": log.id})

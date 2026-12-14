@@ -20,11 +20,11 @@ depends_on = None
 
 def upgrade():
     with op.batch_alter_table("acl_rules", recreate="always",
-                              table_kwargs={"sqlite_autoincrement": True}) as batch_op:
+                              table_kwargs={"sqlite_autoincrement": True}):
         pass
 
 
 def downgrade():
     with op.batch_alter_table("acl_rules", recreate="always",
-                              table_kwargs={"sqlite_autoincrement": False}) as batch_op:
+                              table_kwargs={"sqlite_autoincrement": False}):
         pass

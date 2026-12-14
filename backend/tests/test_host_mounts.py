@@ -40,8 +40,10 @@ def test_push_routes_file_is_inside_a_mounted_directory():
 
 def test_host_path_problems_names_missing_paths(tmp_path, monkeypatch):
     ccd, panel = tmp_path / "ccd", tmp_path / "panel"
-    ccd.mkdir(); panel.mkdir()
-    (tmp_path / "ca.crt").write_text("x"); (tmp_path / "ta.key").write_text("x")
+    ccd.mkdir()
+    panel.mkdir()
+    (tmp_path / "ca.crt").write_text("x")
+    (tmp_path / "ta.key").write_text("x")
     monkeypatch.setattr(settings, "OPENVPN_CONFIG_DIR", str(tmp_path))
     monkeypatch.setattr(settings, "OPENVPN_CCD_DIR", str(ccd))
     monkeypatch.setattr(settings, "OPENVPN_PUSH_ROUTES_FILE", str(panel / "push-routes.conf"))

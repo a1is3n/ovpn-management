@@ -22,7 +22,7 @@ from backend.app.auth import create_access_token, verify_password, get_password_
 from backend.app.config import settings
 from backend.app.models import VpnUser, VpnDevice
 from backend.app.schemas import LowerEmail, Token, VpnDeviceCreate, VpnDeviceOut
-from backend.app.services import openvpn_manager, device_lifecycle, client_config
+from backend.app.services import device_lifecycle, client_config
 from backend.app.services.device_limits import effective_device_limit
 from backend.app.services.log_service import log_event, get_client_ip
 from backend.app.services.rate_limit import portal_login_tracker

@@ -1,0 +1,10 @@
+# gitleaks ayarı: varsayılan kurallar + aşağıdaki muafiyetler.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Özel repoda .env ve eski yedekleri bilerek izlenir (açık kopyaya hiç girmez)"
+paths = [
+  '''^\.env$''',
+  '''^\.env\.bak-[^/]*$''',
+]

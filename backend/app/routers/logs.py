@@ -2,7 +2,7 @@ import csv
 import datetime as dt
 import io
 from datetime import date, datetime, timedelta
-from typing import List, Optional
+from typing import Optional
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.cell import WriteOnlyCell

@@ -24,7 +24,7 @@ from backend.app.services.rate_limit import (
     admin_password_account_tracker, admin_totp_account_tracker,
 )
 from backend.app.models import AdminUser, TrustedDevice, RecoveryCode, AdminResetToken
-from backend.app.schemas import Token, AdminUserOut, validate_optional_email, validate_username
+from backend.app.schemas import AdminUserOut, validate_optional_email, validate_username
 from backend.app.config import settings
 
 router = APIRouter(prefix="/api/admin", tags=["admin_auth"])
