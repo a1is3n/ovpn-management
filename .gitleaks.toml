@@ -8,3 +8,9 @@ paths = [
   '''^\.env$''',
   '''^\.env\.bak-[^/]*$''',
 ]
+
+[[allowlists]]
+description = "Testlerdeki sahte parola (gerçek sır değil); commit'e bağlı parmak izi açık kopyada tutmuyordu"
+condition = "AND"
+paths = ['''^backend/tests/''']
+regexes = ['''^tempPass1234''']
