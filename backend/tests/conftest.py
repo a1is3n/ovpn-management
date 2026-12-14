@@ -58,6 +58,10 @@ def admin_headers(app_client, db):
         from backend.app.models import AdminUser
         admin = db.query(AdminUser).filter(AdminUser.username == "admin").first()
         assert admin and admin.totp_secret
+        # The session-wide admin logs in for nearly every test, many times in
+        # one 30-second step; codes are single-use, so forget the last one.
+        admin.totp_last_counter = None
+        db.commit()
         vr = app_client.post("/api/admin/totp/verify-login", json={
             "partial_token": body["partial_token"],
             "totp_code": pyotp.TOTP(admin.totp_secret).now(),

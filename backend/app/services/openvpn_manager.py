@@ -360,13 +360,38 @@ def write_push_routes_file(routes: list[str], dns_servers: list[str]) -> bool:
 # healthy reload must be allowed roughly twice that before being called failed.
 _SIGHUP_RECOVERY_TIMEOUT = 12.0
 _SIGHUP_RECOVERY_POLL = 1.0
+# The process that received the signal can still answer `pid` for a moment
+# before it exits, so an answer right after the signal proves nothing. Past
+# this point (longer than systemd's RestartSec=5s) a dead daemon would have
+# been replaced by a new pid, and the same pid still answering means it really
+# did reload in place.
+_SIGHUP_SETTLE_SECONDS = 6.0
+
+_PID_RE = re.compile(r"pid=(\d+)")
 
 
-def _wait_for_management(timeout: float) -> bool:
-    """Poll the management interface until OpenVPN answers again."""
-    deadline = time.monotonic() + timeout
+def _management_pid() -> tuple[bool, int | None]:
+    """(answered, pid) from the management interface's `pid` command."""
+    response = _management_command("pid", timeout=1.0)
+    if response is None:
+        return False, None
+    m = _PID_RE.search(response)
+    return True, int(m.group(1)) if m else None
+
+
+def _wait_for_management(timeout: float, old_pid: int | None = None) -> bool:
+    """Poll until the reloaded OpenVPN answers: a new pid, an answer after a
+    silence (the old process went away), or the same pid past the settle time."""
+    start = time.monotonic()
+    deadline = start + timeout
+    saw_down = False
     while time.monotonic() < deadline:
-        if _management_command("pid", timeout=1.0) is not None:
+        answered, pid = _management_pid()
+        if not answered:
+            saw_down = True
+        elif saw_down or (pid is not None and old_pid is not None and pid != old_pid):
+            return True
+        elif time.monotonic() - start >= _SIGHUP_SETTLE_SECONDS:
             return True
         time.sleep(_SIGHUP_RECOVERY_POLL)
     return False
@@ -386,6 +411,7 @@ def signal_sighup() -> bool:
     if settings.ENV_MODE == "SIMULATION":
         _log("[SIM] signal SIGHUP — no-op in simulation")
         return True
+    _, old_pid = _management_pid()
     response = _management_command("signal SIGHUP", timeout=3.0)
     if response is None:
         # Couldn't even reach the management interface — a genuine failure.
@@ -405,7 +431,7 @@ def signal_sighup() -> bool:
     if not success:
         return False
 
-    if not _wait_for_management(_SIGHUP_RECOVERY_TIMEOUT):
+    if not _wait_for_management(_SIGHUP_RECOVERY_TIMEOUT, old_pid):
         reason = (f"OpenVPN SIGHUP sonrası {_SIGHUP_RECOVERY_TIMEOUT:.0f} saniye içinde "
                   "geri gelmedi — VPN kapalı olabilir")
         _log(f"[ERR] signal SIGHUP: {reason}")
@@ -664,7 +690,10 @@ def disconnect_client(device_username: str) -> bool:
     response = _management_command(f"kill {device_username}")
     if response is None:
         return False
-    success = "SUCCESS" in response
+    # "ERROR: common name '...' not found" = no live session, which is what the
+    # caller wants. Reporting it as a failure quarantined the IP of every
+    # offline device that was deleted.
+    success = "SUCCESS" in response or "not found" in response
     _log(f"[{'OK' if success else 'ERR'}]  kill {device_username}: {response.strip()[:80]}")
     return success
 

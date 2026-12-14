@@ -261,6 +261,11 @@ def _rule_lines(indent: str, rule: AclRule, source_expr: str = "") -> list[str]:
     return [f"{indent}{prefix}ip daddr {rule.target_network} {action}"]
 
 
+# Base chains that carry the VPN policy: forwarded traffic and traffic to the
+# server itself.
+_POLICY_HOOKS = ("forward", "input")
+
+
 def build_ruleset(db: Session) -> str:
     """Render the full `table inet <NFT_TABLE> { ... }` body from current DB state.
 
@@ -268,8 +273,8 @@ def build_ruleset(db: Session) -> str:
       - one named set per group/profile (active member device IPs)
       - one all-profile-members set for global rules/DNS
       - chain_global: active global ALLOW/DENY rules + DNS accepts
-      - forward base chain: global chain, all profile rules with source-set
-        predicates, then subnet reject
+      - forward and input base chains (identical): global chain, all profile
+        rules with source-set predicates, then subnet reject
     """
     groups = db.query(Group).all()
     global_rules = active_global_rules(db)
@@ -308,17 +313,24 @@ def build_ruleset(db: Session) -> str:
     # A device may be in multiple profile sets, so rules are emitted with
     # `ip saddr @set` predicates instead of jumping into the first matching group
     # chain and accidentally rejecting before later profiles can allow traffic.
-    L.append("\tchain forward {")
-    L.append("\t\ttype filter hook forward priority filter; policy accept;")
-    L.append("\t\tip saddr @active_profile_members jump chain_global")
+    policy = ["\t\tip saddr @active_profile_members jump chain_global"]
     for rule in profile_rules:
         group = group_map.get(rule.group_id)
         if group:
-            L.extend(_rule_lines("\t\t", rule, f"ip saddr @{group_set_name(group.name, group.id)}"))
+            policy.extend(_rule_lines("\t\t", rule, f"ip saddr @{group_set_name(group.name, group.id)}"))
     if settings.OPENVPN_SUBNET:
-        # ungrouped / deleted device IPs → zero access (incl. VPN gateway)
-        L.append(f"\t\tip saddr {settings.OPENVPN_SUBNET} reject")
-    L.append("\t}")
+        # ungrouped / deleted device IPs → zero access
+        policy.append(f"\t\tip saddr {settings.OPENVPN_SUBNET} reject")
+    # The same policy on both hooks. Traffic to the VPN server's own addresses
+    # (the tunnel gateway, the host's LAN IP — SSH and anything else bound to
+    # 0.0.0.0) never crosses `forward`, so without an input chain a client with
+    # no profile still reached the host itself. The host is treated as one
+    # more destination: allowed exactly when an ACL rule allows its address.
+    for hook in _POLICY_HOOKS:
+        L.append(f"\tchain {hook} {{")
+        L.append(f"\t\ttype filter hook {hook} priority filter; policy accept;")
+        L.extend(policy)
+        L.append("\t}")
 
     L.append("}")
     return "\n".join(L)
@@ -357,14 +369,13 @@ def apply_emergency_lockdown() -> bool:
     leave stale rules from a previous run granting access. Keeps the degraded
     flag set so the UI/health endpoint still report the problem.
     """
-    body = [
-        f"table inet {NFT_TABLE} {{",
-        "\tchain forward {",
-        "\t\ttype filter hook forward priority filter; policy accept;",
-    ]
-    if settings.OPENVPN_SUBNET:
-        body.append(f"\t\tip saddr {settings.OPENVPN_SUBNET} reject")
-    body.append("\t}")
+    body = [f"table inet {NFT_TABLE} {{"]
+    for hook in _POLICY_HOOKS:
+        body.append(f"\tchain {hook} {{")
+        body.append(f"\t\ttype filter hook {hook} priority filter; policy accept;")
+        if settings.OPENVPN_SUBNET:
+            body.append(f"\t\tip saddr {settings.OPENVPN_SUBNET} reject")
+        body.append("\t}")
     body.append("}")
     ok = run_nft_file(_atomic_script("\n".join(body)), "emergency-lockdown")
     if ok:
@@ -467,7 +478,9 @@ def _expected_state(db: Session) -> tuple[dict, dict]:
     if settings.OPENVPN_SUBNET:
         forward_count += 1  # subnet catch-all reject
 
-    return expected_sets, {"chain_global": global_count, "forward": forward_count}
+    counts = {"chain_global": global_count}
+    counts.update({hook: forward_count for hook in _POLICY_HOOKS})
+    return expected_sets, counts
 
 
 def _evaluate_drift(db: Session, payload: dict | None) -> dict:

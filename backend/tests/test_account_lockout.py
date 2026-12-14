@@ -6,6 +6,7 @@ address, which wiped the IP's counter between guesses. Each test below changes
 the source address on every request so only the account counters can stop it.
 """
 import itertools
+import time
 import pyotp
 import pytest
 
@@ -120,7 +121,10 @@ def test_wrong_totp_codes_lock_the_account_despite_other_logins(app_client, admi
     assert r.status_code == 429, r.text
 
     rate_limit.admin_totp_account_tracker._store["lock_totp"]["blocked_until"] = 0.0
-    assert _verify(app_client, partial, pyotp.TOTP(secret).now()).status_code == 200
+    # Codes are single-use and the current one went into enabling the login
+    # above; the next step's code is still inside the accepted window.
+    next_code = pyotp.TOTP(secret).at(time.time() + 30)
+    assert _verify(app_client, partial, next_code).status_code == 200
 
 
 def test_totp_lock_is_logged_as_password_known(app_client, admin_headers, db):

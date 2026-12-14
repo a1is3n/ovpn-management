@@ -114,59 +114,57 @@ async def get_current_admin(
 
 
 def create_reset_token(username: str, db: Session | None = None) -> str:
-    """Create a short-lived JWT for admin password reset (30 min)."""
+    """Create a short-lived JWT for admin password reset (30 min).
+
+    With a DB the token is bound to the account (`aid`) and its current
+    `token_version` (`tv`): a rename or password change voids the link, and it
+    can never land on another account that later takes the same username."""
     expires_delta = timedelta(minutes=30)
     expires_at = datetime.utcnow() + expires_delta
-    token = create_access_token(
-        data={"sub": username, "purpose": "admin_reset", "jti": secrets.token_urlsafe(24)},
-        expires_delta=expires_delta,
-    )
+    data = {"sub": username, "purpose": "admin_reset", "jti": secrets.token_urlsafe(24)}
+    admin = None
     if db is not None:
         admin = db.query(AdminUser).filter(AdminUser.username == username).first()
         if admin:
-            db.add(AdminResetToken(
-                admin_id=admin.id,
-                token_hash=_token_hash(token),
-                expires_at=expires_at,
-            ))
-            db.commit()
+            data["aid"] = admin.id
+            data["tv"] = admin.token_version
+    token = create_access_token(data=data, expires_delta=expires_delta)
+    if admin is not None:
+        db.add(AdminResetToken(
+            admin_id=admin.id,
+            token_hash=_token_hash(token),
+            expires_at=expires_at,
+        ))
+        db.commit()
     return token
 
 
-def verify_reset_token(token: str, db: Session | None = None) -> Optional[str]:
-    """Validate a reset token. Returns the username or None."""
+def consume_reset_token(token: str, db: Session) -> Optional[AdminUser]:
+    """Validate a reset token and mark it used in the caller's transaction.
+
+    Returns the admin the token was ISSUED for — found through the stored
+    record's admin_id, never by the username claim — or None."""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
-        username: str = payload.get("sub")
-        purpose: str = payload.get("purpose")
-        if purpose != "admin_reset" or not username or not payload.get("jti"):
-            return None
-        if db is not None:
-            record = db.query(AdminResetToken).filter(
-                AdminResetToken.token_hash == _token_hash(token),
-                AdminResetToken.used_at == None,
-                AdminResetToken.expires_at > datetime.utcnow(),
-            ).first()
-            if not record:
-                return None
-        return username
     except JWTError:
         return None
-
-
-def consume_reset_token(token: str, db: Session) -> Optional[str]:
-    """Validate and mark a reset token as used in the caller's transaction."""
-    username = verify_reset_token(token, db)
-    if not username:
+    if payload.get("purpose") != "admin_reset" or not payload.get("sub") or not payload.get("jti"):
         return None
     record = db.query(AdminResetToken).filter(
         AdminResetToken.token_hash == _token_hash(token),
         AdminResetToken.used_at == None,
+        AdminResetToken.expires_at > datetime.utcnow(),
     ).first()
     if not record:
         return None
+    admin = db.query(AdminUser).filter(AdminUser.id == record.admin_id).first()
+    if (admin is None
+            or payload.get("aid") != admin.id
+            or payload.get("tv") != admin.token_version
+            or payload.get("sub") != admin.username):
+        return None
     record.used_at = datetime.utcnow()
-    return username
+    return admin
 
 
 async def get_current_master_admin(

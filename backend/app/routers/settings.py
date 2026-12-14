@@ -92,10 +92,10 @@ def _normalize_client_settings(updates: dict) -> None:
             raise HTTPException(status_code=400, detail=str(e))
 
 
-def _apply_push_routes_or_502(db: Session) -> None:
+def _apply_push_routes_or_502(db: Session, write_file: bool = True) -> None:
     """Write the global route + DNS pushes and reload OpenVPN, surfacing host
     failures honestly."""
-    if not write_push_routes_file(get_static_routes(db), get_dns_servers(db)):
+    if write_file and not write_push_routes_file(get_static_routes(db), get_dns_servers(db)):
         raise HTTPException(
             status_code=502,
             detail="Global route/DNS dosyası yazılamadı — ayar DB'ye kaydedildi ancak host uygulanamadı; Firewall'ı Onar ile yeniden deneyin",
@@ -233,21 +233,35 @@ async def update_settings(
             db.add(SystemSetting(key=key, value=str(value)))
     db.flush()
 
-    # DNS servers are embedded in chain_global; rebuild the firewall atomically
-    # when they change (rolls back the setting if the apply fails).
+    # DNS servers are embedded in chain_global AND pushed via push-routes.conf.
+    # The file is written first: once the firewall allows only the new
+    # servers, a failed write would leave clients asking servers nft now
+    # rejects — name resolution down for every VPN user. Written first, a
+    # failure changes nothing, and a failed firewall apply restores the file.
     if dns_changed:
-        commit_with_firewall(db)
+        if not write_push_routes_file(get_static_routes(db), get_dns_servers(db)):
+            db.rollback()
+            raise HTTPException(
+                status_code=502,
+                detail="Global route/DNS dosyası yazılamadı — DNS değişikliği uygulanmadı",
+            )
+        try:
+            commit_with_firewall(db)
+        except Exception:
+            # commit_with_firewall rolled the DB back; put the file back too.
+            write_push_routes_file(get_static_routes(db), get_dns_servers(db))
+            raise
     else:
         db.commit()
 
-    # Write push-routes.conf + signal OpenVPN to reload when routes or DNS
-    # change. All clients reconnect and pick up the new global settings.
-    # DNS goes through the same path: it is pushed, not baked into profiles,
-    # so a change reaches already-installed profiles too.
+    # Signal OpenVPN to reload when routes or DNS change (routes-only changes
+    # write the file here too). All clients reconnect and pick up the new
+    # global settings; DNS is pushed, not baked into profiles, so a change
+    # reaches already-installed profiles too.
     if routes_changed or dns_changed:
         # Off the event loop: signal_sighup waits up to 12 s for OpenVPN to
         # come back, and inline that froze the whole panel meanwhile.
-        await run_in_threadpool(_apply_push_routes_or_502, db)
+        await run_in_threadpool(_apply_push_routes_or_502, db, not dns_changed)
 
     # Logged after the host work: a 502 above means the host never took the
     # change, and an audit line claiming it did would be worse than none.

@@ -27,6 +27,8 @@ class AdminUser(Base):
     is_active = Column(Boolean, default=True)
     totp_secret = Column(String, nullable=True)
     totp_enabled = Column(Boolean, default=False)
+    # Last accepted TOTP time step: a code at or below it is a replay.
+    totp_last_counter = Column(Integer, nullable=True)
     # Bumped on password change/reset → invalidates all previously issued JWTs.
     token_version = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), default=func.now(), server_default=func.now())

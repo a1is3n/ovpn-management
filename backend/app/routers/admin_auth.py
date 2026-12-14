@@ -74,12 +74,30 @@ def _revoke_trusted_devices(admin_id: int, db: Session) -> None:
     db.query(TrustedDevice).filter(TrustedDevice.admin_id == admin_id).delete(synchronize_session=False)
 
 
-def _create_partial_token(username: str) -> str:
-    """5-minute token scoped to TOTP verification only."""
+def _create_partial_token(admin: AdminUser) -> str:
+    """5-minute token scoped to TOTP verification only. Carries `aid` + `tv`
+    so a password change or reset voids it like any other session."""
     return create_access_token(
-        data={"sub": username, "scope": "totp_pending"},
+        data={"sub": admin.username, "scope": "totp_pending",
+              "aid": admin.id, "tv": admin.token_version},
         expires_delta=timedelta(minutes=5),
     )
+
+
+def _accept_totp(admin: AdminUser, code: str) -> bool:
+    """Check a TOTP code (±1 step, as before) and make it single-use: only a
+    time step later than the last accepted one passes. The caller commits."""
+    if not code or not admin.totp_secret:
+        return False
+    totp = pyotp.TOTP(admin.totp_secret)
+    now = totp.timecode(datetime.datetime.now())
+    for counter in (now, now - 1, now + 1):
+        if pyotp.utils.strings_equal(str(code), totp.generate_otp(counter)):
+            if admin.totp_last_counter is not None and counter <= admin.totp_last_counter:
+                return False
+            admin.totp_last_counter = counter
+            return True
+    return False
 
 
 def _generate_recovery_codes(admin_id: int, db: Session) -> List[str]:
@@ -113,13 +131,13 @@ def _use_recovery_code(raw: str, admin_id: int, db: Session) -> bool:
     return True
 
 
-def _verify_partial_token(token: str) -> Optional[str]:
-    """Returns username if partial token is valid, else None."""
+def _verify_partial_token(token: str) -> Optional[dict]:
+    """Returns the claims if the partial token is valid, else None."""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
-        if payload.get("scope") != "totp_pending":
+        if payload.get("scope") != "totp_pending" or not payload.get("sub"):
             return None
-        return payload.get("sub")
+        return payload
     except JWTError:
         return None
 
@@ -185,7 +203,7 @@ async def login_for_access_token(
                     "token_type": "bearer"}
 
         # TOTP required — issue partial token (reset after TOTP step, not here)
-        partial = _create_partial_token(admin.username)
+        partial = _create_partial_token(admin)
         return {"requires_totp": True, "partial_token": partial}
 
     admin_login_tracker.reset(ip)
@@ -226,14 +244,17 @@ async def verify_totp_login(
     if not payload.totp_code and not payload.recovery_code:
         raise HTTPException(status_code=400, detail="totp_code veya recovery_code gerekli")
 
-    username = _verify_partial_token(payload.partial_token)
-    if not username:
+    claims = _verify_partial_token(payload.partial_token)
+    if not claims:
         raise HTTPException(status_code=401, detail="Geçersiz veya süresi dolmuş oturum")
 
     admin = db.query(AdminUser).filter(
-        AdminUser.username == username,
+        AdminUser.username == claims["sub"],
         AdminUser.is_active == True,
     ).first()
+    # Issued before a password change/reset or for an account since replaced.
+    if admin and (claims.get("aid") != admin.id or claims.get("tv") != admin.token_version):
+        raise HTTPException(status_code=401, detail="Geçersiz veya süresi dolmuş oturum")
     if not admin or not admin.totp_enabled or not admin.totp_secret:
         raise HTTPException(status_code=401, detail="2FA etkin değil")
 
@@ -252,11 +273,11 @@ async def verify_totp_login(
         log_event("ADMIN_LOGIN", "WARNING", actor=admin.username, ip_address=ip,
                   details="Yedek kod ile giriş yapıldı — 2FA yeniden kurulması önerilir")
     else:
-        totp = pyotp.TOTP(admin.totp_secret)
-        if not totp.verify(payload.totp_code, valid_window=1):
+        if not _accept_totp(admin, payload.totp_code):
             admin_login_tracker.record_failure(ip)
-            _note_totp_failure(admin.username, ip, "Yanlış 2FA kodu")
+            _note_totp_failure(admin.username, ip, "Yanlış veya daha önce kullanılmış 2FA kodu")
             raise HTTPException(status_code=401, detail="Geçersiz doğrulama kodu")
+        db.commit()
         log_event("ADMIN_LOGIN", "INFO", actor=admin.username, ip_address=ip,
                   details="2FA ile giriş başarılı")
 
@@ -312,6 +333,7 @@ async def totp_enable(
 
     admin.totp_secret = payload.secret
     admin.totp_enabled = True
+    admin.totp_last_counter = None  # new secret, new sequence
     db.commit()
     recovery_codes = _generate_recovery_codes(admin.id, db)
     log_event("ADMIN_ACTION", "WARNING", actor=admin.username,
@@ -339,8 +361,7 @@ async def totp_disable(
         raise HTTPException(status_code=429,
                             detail=f"Çok fazla yanlış doğrulama kodu. {secs} saniye sonra tekrar deneyin.")
 
-    totp = pyotp.TOTP(admin.totp_secret)
-    if not totp.verify(payload.totp_code, valid_window=1):
+    if not _accept_totp(admin, payload.totp_code):
         locked = admin_totp_account_tracker.record_failure(admin.username)
         log_event("ADMIN_ACTION", "WARNING", actor=admin.username,
                   details="2FA devre dışı bırakma denemesi: yanlış kod"
@@ -350,6 +371,7 @@ async def totp_disable(
 
     admin.totp_secret = None
     admin.totp_enabled = False
+    admin.totp_last_counter = None
     db.query(TrustedDevice).filter(TrustedDevice.admin_id == admin.id).delete()
     db.query(RecoveryCode).filter(RecoveryCode.admin_id == admin.id).delete()
     db.commit()
@@ -376,6 +398,7 @@ async def reset_admin_totp(
 
     target.totp_secret = None
     target.totp_enabled = False
+    target.totp_last_counter = None
     # A reset means the second factor is gone or lost; sessions opened with it
     # must not outlive it.
     target.token_version = (target.token_version or 0) + 1
@@ -620,13 +643,9 @@ async def reset_password(
     problem = new_password_problem(payload.new_password)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
-    username = consume_reset_token(payload.token, db)
-    if not username:
-        raise HTTPException(status_code=400, detail="Geçersiz, kullanılmış veya süresi dolmuş bağlantı")
-
-    admin = db.query(AdminUser).filter(AdminUser.username == username).first()
+    admin = consume_reset_token(payload.token, db)
     if not admin:
-        raise HTTPException(status_code=404, detail="Admin bulunamadı")
+        raise HTTPException(status_code=400, detail="Geçersiz, kullanılmış veya süresi dolmuş bağlantı")
     if not admin.is_active:
         raise HTTPException(status_code=403, detail="Hesap devre dışı — şifre sıfırlanamaz")
 
